@@ -488,7 +488,7 @@ void main() {
   }
   else d = normalize(uF + uR * ndc.x * uTan * uAspect + uU * ndc.y * uTan);
   float el = asin(clamp(dot(d, uUp), -1.0, 1.0));
-  float jit = ign(gl_FragCoord.xy);
+  float jit = muestraAire(gl_FragCoord.xy);
   vec2 ta = raySphere(eye, d, ATM_TOP);
   vec2 tg = raySphere(eye, d, 1.0);
 

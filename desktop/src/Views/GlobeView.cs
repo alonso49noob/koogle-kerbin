@@ -92,6 +92,9 @@ namespace KerbinMaps.Views
         readonly List<(int off, int n, ColorF c)> orbitSegs = new(), rutaSegs = new();
         double orbitShift;
 
+        // columns of the ground mesh (half as many rows)
+        const int MallaCols = 192;
+
         // last frame's camera, for picking
         double[] eyeL = { 0, 0, 3.2 }, fwdL = { 0, 0, -1 }, upL = { 0, 1, 0 };
         double fovL = 45;
@@ -290,7 +293,7 @@ void main() {
     float t0 = max(ta.x, 0.0), t1 = min(length(uCamPos - vWorld), ta.y);
     if (t1 > t0) {
       vec3 tr;
-      vec3 ins = inscatter(uCamPos, d, t0, t1, uLightDir, ign(gl_FragCoord.xy), tr);
+      vec3 ins = inscatter(uCamPos, d, t0, t1, uLightDir, muestraAire(gl_FragCoord.xy), tr);
       L = L * tr + ins;
     }
   }
@@ -304,9 +307,11 @@ void main() {
            and the transmittance that multiplies what's behind, so a bright sky hides the stars. */
         const string AtmFS = Header + AtmosphereGlsl + @"
 in vec3 vNormal;
+in vec3 vWorld;
 in vec2 vUv;
 uniform vec3 uCamPos, uLightDir;
 uniform float uAtmScale;
+uniform float uHueco;                   // how far below the sphere the ground mesh can be, in radii
 uniform int uLit;
 layout(location = 0, index = 0) out vec4 frag;
 layout(location = 0, index = 1) out vec4 fragTrans;
@@ -320,13 +325,20 @@ void main() {
     fragTrans = vec4(1.0);
     return;
   }
-  vec3 d = normalize(n * uAtmScale - uCamPos);
-  if (raySphere(uCamPos, d, 1.0).x > 0.0) discard;
+  // from the mesh point and not from its normal: at the shell's own silhouette, with antialiasing,
+  // the normal is extrapolated and pointed anywhere; this always lies on the pixel's ray
+  vec3 d = normalize(vWorld - uCamPos);
+  /* At the limb the ground doesn't reach the exact sphere (the mesh is a polyhedron, and relief
+     sinks the sea floor) and, with antialiasing, it only covers part of the edge pixels. Cutting
+     right at the sphere left those gaps black: a dotted line around the planet. The cut goes a
+     bit further in, and there the depth test hides the air behind the ground. */
+  float perigeo = length(cross(uCamPos, d));
+  if (raySphere(uCamPos, d, 1.0 - uHueco - 1.5 * fwidth(perigeo)).x > 0.0) discard;
   vec2 ta = raySphere(uCamPos, d, ATM_TOP);
   float t0 = max(ta.x, 0.0), t1 = ta.y;
   if (t1 <= t0) discard;
   vec3 tr;
-  vec3 col = toneMap(inscatter(uCamPos, d, t0, t1, uLightDir, ign(gl_FragCoord.xy), tr));
+  vec3 col = toneMap(inscatter(uCamPos, d, t0, t1, uLightDir, muestraAire(gl_FragCoord.xy), tr));
   frag = vec4(col, 1.0);
   fragTrans = vec4(tr * clamp(1.0 - 1.6 * dot(col, vec3(0.2126, 0.7152, 0.0722)), 0.0, 1.0), 1.0);
 }";
@@ -361,7 +373,7 @@ void main() {
     float t0 = max(ta.x, 0.0), t1 = min(length(vWorld - uCamPos), ta.y);
     if (t1 > t0) {
       vec3 tr;
-      vec3 ins = inscatter(uCamPos, d, t0, t1, uLightDir, ign(gl_FragCoord.xy), tr);
+      vec3 ins = inscatter(uCamPos, d, t0, t1, uLightDir, muestraAire(gl_FragCoord.xy), tr);
       col = col * tr + ins;
     }
   }
@@ -451,7 +463,7 @@ void main() {
             cloudProg = new ShaderProgram(VS, CloudFS, ("aPos", 0), ("aUv", 1));
             lineProg = new ShaderProgram(LineVS, LineFS, ("aDir", 0), ("aRad", 1), ("aUv", 2));
 
-            const int cols = 192, rows = 96;
+            const int cols = MallaCols, rows = MallaCols / 2;
             var pos = new float[(cols + 1) * (rows + 1) * 3];
             var uv = new float[(cols + 1) * (rows + 1) * 2];
             var idx = new uint[cols * rows * 6];
@@ -1138,6 +1150,9 @@ void main() {
                 atmProg.Float("uScale", scale);
                 atmProg.Float("uRelief", 0);
                 atmProg.Float("uAtmScale", scale);
+                // the sagitta of a cell's diagonal, plus what the relief sinks the lowest point
+                atmProg.Float("uHueco", 1 - Math.Cos(Math.Sqrt(2) * Math.PI / MallaCols)
+                                        + (HeightTex != null ? Math.Clamp(-HMin * Relief / Body.Radius, 0, 0.5) : 0));
                 atmProg.Vec3("uCamPos", eye[0], eye[1], eye[2]);
                 atmProg.Vec3("uLightDir", lightDir[0], lightDir[1], lightDir[2]);
                 atmProg.Int("uLit", Light ? 1 : 0);
@@ -1145,7 +1160,9 @@ void main() {
                 GL.BindVertexArray(vao);
                 GL.Enable(GL.BLEND);
                 GL.BlendFunc(GL.ONE, GL.SRC1_COLOR);     // scattered light added, background attenuated
-                GL.CullFace(Len(eye) > scale ? GL.FRONT : GL.BACK);  // inside the atmosphere, the visible face is the inner one
+                // always the shell's inner face: from outside it's the far side, behind the planet, and from
+                // inside the atmosphere it's the only one there is
+                GL.CullFace(GL.FRONT);
                 GL.DepthMask(false);
                 GL.DrawElements(GL.TRIANGLES, count, GL.UNSIGNED_INT, 0);
                 GL.DepthMask(true);

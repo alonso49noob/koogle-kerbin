@@ -81,9 +81,14 @@ float phaseM(float mu) {
   return 3.0 / (8.0 * PI) * ((1.0 - g2) * (1.0 + mu * mu)) / ((2.0 + g2) * pow(1.0 + g2 - 2.0 * g * mu, 1.5));
 }
 
-/* Interleaved gradient noise: offsets each pixel's samples so the banding of few samples looks
-   like fine grain and not like stripes. */
+/* Interleaved gradient noise. */
 float ign(vec2 p) { return fract(52.9829189 * fract(dot(p, vec2(0.06711056, 0.00583715)))); }
+
+/* Where inside its step each pixel takes the air's samples. The middle is already within a level
+   or two of the exact integral almost everywhere and leaves no stripes, not even at dusk; spread
+   over the whole step, the noise showed as a dot pattern of up to 30 levels in the sky. The
+   little that's left only breaks up the 8-bit steps of the gradients. */
+float muestraAire(vec2 p) { return 0.5 + 0.1 * (ign(p) - 0.5); }
 
 /* Light scattered toward the observer along the segment [t0, t1] of the ray o + d·t, and the
    segment's transmittance (what's left of whatever is behind). */
